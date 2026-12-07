@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0d0c14">
+<title>Gyroless VR</title>
+<style>
+:root{--bg:#0d0c14;--card:#17152a;--ink:#f1eefc;--dim:#a49fc0;--acc:#ff7a45;--ok:#52d39a;--warn:#ffc24b;--bad:#ff5d6c}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+#cv{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#menu{position:fixed;inset:0;overflow-y:auto;background:rgba(13,12,20,.96);padding:20px max(4vw,16px) 40px;z-index:5}
+#menu.hide{display:none}
+.wrap{max-width:760px;margin:0 auto}
+h1{font-size:30px;line-height:1.1;margin:4px 0 6px}
+.sub{color:var(--dim);margin:0 0 16px}
+.card{background:var(--card);border-radius:16px;padding:16px 18px;margin:0 0 14px}
+.card h2{font-size:19px;margin:0 0 10px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{padding:7px 12px;border-radius:999px;background:#25223d;font-size:15px}
+.chip b{font-weight:600}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+#live{margin:10px 0 0;color:var(--dim);font-size:15px;font-variant-numeric:tabular-nums}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button,.btn,select{font:inherit;font-size:17px;min-height:48px;border-radius:12px;border:0;padding:0 18px;background:#2b2847;color:var(--ink);cursor:pointer}
+select{padding:0 12px}
+#start{background:var(--acc);color:#1a0d05;font-weight:700;font-size:20px;width:100%;min-height:58px;margin:4px 0 14px}
+input[type=file]{display:none}
+label.set{display:grid;grid-template-columns:1fr auto;gap:2px 12px;margin:12px 0}
+label.set span{color:var(--dim);font-size:15px}
+label.set output{font-variant-numeric:tabular-nums;font-size:15px}
+label.set input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--acc);height:30px}
+label.chk{display:flex;gap:10px;align-items:center;margin:10px 0;font-size:16px}
+label.chk input{width:22px;height:22px;accent-color:var(--acc)}
+details summary{cursor:pointer;font-weight:600;font-size:18px;min-height:40px;display:flex;align-items:center}
+.help{color:var(--dim);font-size:15px;margin:6px 0 0}
+#secure{display:none;background:#3a1620;color:#ffd0d6}
+.toast{position:fixed;top:44%;transform:translate(-50%,-50%);background:rgba(0,0,0,.7);padding:8px 14px;border-radius:10px;font-size:15px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:4}
+.toast.on{opacity:1}
+#tL{left:25%}#tR{left:75%}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="toast" id="tL"></div><div class="toast" id="tR"></div>
+
+<div id="menu"><div class="wrap">
+  <h1>Gyroless VR</h1>
+  <p class="sub">Head tracking for VR Box–style headsets on phones without a gyroscope. The accelerometer handles looking up/down and tilting your head; the compass (or head-tilt) handles turning.</p>
+
+  <div class="card" id="secure">Sensors only work over <b>HTTPS</b>. Host this file on GitHub Pages (or any HTTPS host) and open that link.</div>
+
+  <div class="card">
+    <h2>Your phone's sensors</h2>
+    <div class="chips">
+      <span class="chip">Accelerometer: <b id="sA" class="warn">waiting…</b></span>
+      <span class="chip">Gyroscope: <b id="sG" class="warn">checking…</b></span>
+      <span class="chip">Compass: <b id="sC" class="warn">checking…</b></span>
+    </div>
+    <div id="live">Move the phone to see live values.</div>
+  </div>
+
+  <button id="start">Start VR</button>
+
+  <div class="card">
+    <h2>What to watch</h2>
+    <div class="row">
+      <button id="bDemo">Demo world</button>
+      <label class="btn" for="file" style="display:inline-flex;align-items:center">Open 360° photo / video</label>
+      <input type="file" id="file" accept="image/*,video/*">
+    </div>
+    <p class="help" id="mediaName">Showing: demo world</p>
+    <label class="set"><span>360° layout</span><output></output>
+      <select data-k="layout" style="grid-column:1/-1">
+        <option value="mono">Mono (normal 360°)</option>
+        <option value="tb">3D top-bottom (over-under)</option>
+        <option value="sbs">3D side-by-side</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="card">
+    <h2>Turning left / right</h2>
+    <label class="set"><span>Turn source</span><output id="modeNow"></output>
+      <select data-k="yawMode" style="grid-column:1/-1">
+        <option value="auto">Auto — compass if available, else head-tilt</option>
+        <option value="compass">Compass (magnetometer)</option>
+        <option value="tilt">Head-tilt to turn (tilt head sideways)</option>
+        <option value="touch">Touch drag only</option>
+      </select>
+    </label>
+    <p class="help">Compass mode: keep magnets and speakers away from the phone. Head-tilt mode: tilt your head past the dead zone and the world keeps turning that way, like a joystick.</p>
+    <details><summary>Tracking tuning</summary>
+      <label class="set"><span>Tilt responsiveness (lower = smoother)</span><output></output><input type="range" data-k="resp" min="0.03" max="0.5" step="0.01"></label>
+      <label class="set"><span>Compass responsiveness</span><output></output><input type="range" data-k="yawResp" min="0.02" max="0.5" step="0.01"></label>
+      <label class="set"><span>Head-tilt turn speed (°/s)</span><output></output><input type="range" data-k="turnSpeed" min="20" max="180" step="5"></label>
+      <label class="set"><span>Head-tilt dead zone (°)</span><output></output><input type="range" data-k="dead" min="3" max="25" step="1"></label>
+      <label class="chk"><input type="checkbox" data-k="flip"> World upside down? Tick this.</label>
+    </details>
+  </div>
+
+  <div class="card">
+    <details><summary>Lens &amp; headset fit</summary>
+      <label class="chk"><input type="checkbox" data-k="distort"> Lens distortion correction</label>
+      <label class="set"><span>Distortion k1</span><output></output><input type="range" data-k="k1" min="0" max="0.6" step="0.01"></label>
+      <label class="set"><span>Distortion k2</span><output></output><input type="range" data-k="k2" min="0" max="0.4" step="0.01"></label>
+      <label class="set"><span>Lens spacing (move eye images in/out)</span><output></output><input type="range" data-k="shift" min="-0.3" max="0.3" step="0.01"></label>
+      <label class="set"><span>Image size</span><output></output><input type="range" data-k="zoom" min="0.6" max="1.6" step="0.01"></label>
+      <label class="set"><span>Field of view (°)</span><output></output><input type="range" data-k="fov" min="55" max="115" step="1"></label>
+      <label class="set"><span>Eye separation (mm, demo world depth)</span><output></output><input type="range" data-k="ipd" min="0.045" max="0.08" step="0.001"></label>
+      <label class="set"><span>Render sharpness (lower = faster on old phones)</span><output></output><input type="range" data-k="quality" min="0.6" max="2" step="0.05"></label>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2>In the headset</h2>
+    <p class="help" style="margin:0">Tap (or press the headset button) = recenter · Double-tap = play/pause video · Hold 1 s = back to this menu · Drag = turn manually</p>
+  </div>
+</div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+const DEF = {layout:'mono', yawMode:'auto', resp:0.12, yawResp:0.1, turnSpeed:80, dead:10, flip:false,
+  distort:true, k1:0.22, k2:0.1, shift:0, zoom:1, fov:90, ipd:0.064, quality:1.25};
+let S = {...DEF};
+try { Object.assign(S, JSON.parse(localStorage.getItem('gyrolessvr') || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem('gyrolessvr', JSON.stringify(S)); } catch (e) {} };
+
+if (!window.isSecureContext) $('secure').style.display = 'block';
+
+/* ---------- settings binding ---------- */
+const fmt = (k, v) => k === 'ipd' ? Math.round(v * 1000) + ' mm' : (typeof v === 'number' ? (+v.toFixed(2)).toString() : '');
+document.querySelectorAll('[data-k]').forEach(el => {
+  const k = el.dataset.k, out = el.parentElement.querySelector('output');
+  if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k];
+  const show = () => { if (out && el.type === 'range') out.textContent = fmt(k, S[k]); };
+  show();
+  el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', () => {
+    S[k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? parseFloat(el.value) : el.value;
+    show(); save(); applySettings(k);
+  });
+});
+
+/* ---------- sensors ---------- */
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const sens = {accel:false, gyro:false, compass:false, started:performance.now()};
+let grav = null;          // smoothed "up" direction in device coordinates
+let heading = null;       // compass bearing of where the back of the phone points (rad)
+let lastAbs = 0;
+
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity;
+  if (!a || a.x == null) return;
+  sens.accel = true;
+  const r = e.rotationRate;
+  if (r && (r.alpha || r.beta || r.gamma)) sens.gyro = true;
+  let x = a.x, y = a.y, z = a.z;
+  if (isIOS) { x = -x; y = -y; z = -z; }
+  const m = Math.hypot(x, y, z);
+  if (m < 2) return;
+  const n = [x / m, y / m, z / m];
+  if (!grav) { grav = n; return; }
+  // trust the reading less when the head is accelerating (magnitude far from 1 g)
+  const trust = Math.max(0.15, 1 - Math.abs(m - 9.81) / 4);
+  // adaptive filter: big real movements pass quickly, small jitter gets smoothed
+  const d = Math.hypot(n[0] - grav[0], n[1] - grav[1], n[2] - grav[2]);
+  const k = Math.min(0.9, S.resp + d * 3) * trust;
+  for (let i = 0; i < 3; i++) grav[i] += (n[i] - grav[i]) * k;
+  const gm = Math.hypot(grav[0], grav[1], grav[2]);
+  grav = grav.map(v => v / gm);
+}
+
+// W3C Euler angles -> bearing of the camera's forward axis (back of the phone)
+function onAbs(e) {
+  if (e.type === 'deviceorientation' && !e.absolute) return;
+  if (e.alpha == null) return;
+  sens.compass = true; lastAbs = performance.now();
+  const al = e.alpha * D2R, be = (e.beta || 0) * D2R, ga = (e.gamma || 0) * D2R;
+  const X = Math.sin(ga) * Math.cos(al) + Math.cos(ga) * Math.sin(be) * Math.sin(al);
+  const Y = Math.sin(ga) * Math.sin(al) - Math.cos(ga) * Math.sin(be) * Math.cos(al);
+  const fx = -X, fy = -Y;                       // forward = -(device z) in earth frame (x east, y north)
+  if (Math.hypot(fx, fy) < 0.25) return;        // looking almost straight up/down: heading unreliable
+  heading = Math.atan2(fx, fy);
+}
+
+let listening = false;
+function listen() {
+  if (listening) return; listening = true;
+  addEventListener('devicemotion', onMotion);
+  if ('ondeviceorientationabsolute' in window) addEventListener('deviceorientationabsolute', onAbs);
+  else addEventListener('deviceorientation', onAbs);
+}
+if (!isIOS) listen();
+
+/* ---------- three.js setup ---------- */
+const cv = $('cv');
+const renderer = new THREE.WebGLRenderer({canvas: cv, antialias: false, powerPreference: 'high-performance'});
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(S.fov, 1, 0.05, 1000);
+cam.rotation.order = 'YXZ';
+const stereo = new THREE.StereoCamera();
+stereo.eyeSep = S.ipd;
+stereo.cameraL.layers.enable(1);
+stereo.cameraR.layers.enable(2);
+
+// post pass: puts the two eye images side by side and pre-warps them for the lenses
+const post = new THREE.ShaderMaterial({
+  uniforms: {tL:{value:null}, tR:{value:null}, k1:{value:0}, k2:{value:0}, aspect:{value:1}, shift:{value:0}, zoom:{value:1}},
+  vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
+  fragmentShader: `uniform sampler2D tL,tR;uniform float k1,k2,aspect,shift,zoom;varying vec2 vUv;
+  void main(){
+    float eye=step(0.5,vUv.x);
+    vec2 p=vec2(fract(vUv.x*2.0),vUv.y)*2.0-1.0;
+    p.x-=shift*(1.0-2.0*eye);
+    p.x*=aspect;
+    float r2=dot(p,p);
+    vec2 q=p*(1.0+k1*r2+k2*r2*r2)/zoom;
+    q.x/=aspect;
+    vec2 uv=q*0.5+0.5;
+    if(uv.x<0.0||uv.x>1.0||uv.y<0.0||uv.y>1.0){gl_FragColor=vec4(0.0,0.0,0.0,1.0);return;}
+    gl_FragColor=eye<0.5?texture2D(tL,uv):texture2D(tR,uv);
+  }`,
+  depthTest: false, depthWrite: false
+});
+const postScene = new THREE.Scene();
+postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), post));
+const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+let rtL = null, rtR = null;
+function resize() {
+  const W = innerWidth, H = innerHeight, pr = Math.min(devicePixelRatio || 1, S.quality);
+  renderer.setPixelRatio(pr);
+  renderer.setSize(W, H, false);
+  if (rtL) { rtL.dispose(); rtR.dispose(); }
+  const ew = Math.max(2, Math.round(W / 2 * pr)), eh = Math.max(2, Math.round(H * pr));
+  rtL = new THREE.WebGLRenderTarget(ew, eh);
+  rtR = new THREE.WebGLRenderTarget(ew, eh);
+  post.uniforms.tL.value = rtL.texture;
+  post.uniforms.tR.value = rtR.texture;
+  cam.aspect = (W / 2) / H;
+  cam.updateProjectionMatrix();
+  post.uniforms.aspect.value = cam.aspect;
+}
+addEventListener('resize', resize);
+if (screen.orientation) screen.orientation.addEventListener('change', () => setTimeout(resize, 200));
+
+function applySettings(k) {
+  if (k === 'fov') { cam.fov = S.fov; cam.updateProjectionMatrix(); }
+  if (k === 'ipd') stereo.eyeSep = S.ipd;
+  if (k === 'quality') resize();
+  if (k === 'layout') buildMedia();
+}
+
+/* ---------- demo world ---------- */
+const demo = new THREE.Group();
+scene.add(demo);
+demo.add(new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false,
+  vertexShader: 'varying vec3 vP;void main(){vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader: `varying vec3 vP;void main(){float h=normalize(vP).y;
+    vec3 c=mix(vec3(1.0,0.6,0.36),vec3(0.07,0.1,0.3),smoothstep(-0.02,0.55,h));
+    if(h<0.0)c=vec3(0.06,0.05,0.1);gl_FragColor=vec4(c,1.);}`
+})));
+demo.add(new THREE.HemisphereLight(0xffe9d6, 0x1d1b3a, 0.95));
+const sun = new THREE.DirectionalLight(0xffffff, 0.6); sun.position.set(3, 6, 2); demo.add(sun);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), new THREE.MeshLambertMaterial({color: 0x17152c}));
+ground.rotation.x = -Math.PI / 2; ground.position.y = -1.6; demo.add(ground);
+const grid = new THREE.GridHelper(240, 96, 0x6a5cff, 0x2e2a55); grid.position.y = -1.59; demo.add(grid);
+for (let i = 0; i < 16; i++) {
+  const a = i / 16 * Math.PI * 2, h = 2 + (i % 4) * 1.6;
+  const p = new THREE.Mesh(new THREE.BoxGeometry(1.2, h, 1.2), new THREE.MeshLambertMaterial({color: new THREE.Color().setHSL(i / 16, 0.65, 0.58)}));
+  p.position.set(Math.sin(a) * 16, -1.6 + h / 2, -Math.cos(a) * 16);
+  demo.add(p);
+}
+const floaters = [];
+[[0, 0.1, -3.2], [-1.6, 0.6, -2.6], [1.7, -0.3, -2.8], [2.6, 0.4, 0.6], [-2.4, 0.2, 1.2]].forEach((pos, i) => {
+  const m = new THREE.Mesh(i ? new THREE.BoxGeometry(0.45, 0.45, 0.45) : new THREE.TorusKnotGeometry(0.35, 0.12, 80, 12),
+    new THREE.MeshLambertMaterial({color: new THREE.Color().setHSL(0.05 + i * 0.17, 0.8, 0.6)}));
+  m.position.set(...pos); demo.add(m); floaters.push(m);
+});
+function label(text, x, z, color) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, 0, 512, 160);
+  g.font = 'bold 92px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = color; g.fillText(text, 256, 84);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map: new THREE.CanvasTexture(c)}));
+  s.scale.set(3.6, 1.125, 1); s.position.set(x, 1.2, z); demo.add(s);
+}
+label('FRONT', 0, -11, '#ff9b6b'); label('RIGHT', 11, 0, '#7fe0b4'); label('BACK', 0, 11, '#9fb2ff'); label('LEFT', -11, 0, '#ffd36b');
+
+/* ---------- 360° media ---------- */
+let mediaTex = null, video = null, mediaMeshes = [];
+function buildMedia() {
+  mediaMeshes.forEach(m => { scene.remove(m); m.geometry.dispose(); m.material.dispose(); });
+  mediaMeshes = [];
+  demo.visible = !mediaTex;
+  if (!mediaTex) return;
+  const make = (su, ou, sv, ov, layer) => {
+    const g = new THREE.SphereGeometry(50, 64, 40); g.scale(-1, 1, 1);
+    const uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su + ou, uv.getY(i) * sv + ov);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({map: mediaTex}));
+    m.rotation.y = -Math.PI / 2;            // centre of the photo straight ahead
+    m.layers.set(layer); scene.add(m); mediaMeshes.push(m);
+  };
+  if (S.layout === 'tb') { make(1, 0, 0.5, 0.5, 1); make(1, 0, 0.5, 0, 2); }
+  else if (S.layout === 'sbs') { make(0.5, 0, 1, 0, 1); make(0.5, 0.5, 1, 0, 2); }
+  else make(1, 0, 1, 0, 0);
+}
+function setTex(t, name) {
+  t.minFilter = THREE.LinearFilter; t.generateMipmaps = false;
+  if (mediaTex) mediaTex.dispose();
+  mediaTex = t; $('mediaName').textContent = 'Showing: ' + name;
+  buildMedia();
+}
+$('file').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const url = URL.createObjectURL(f);
+  if (video) { video.pause(); video = null; }
+  if (f.type.startsWith('video')) {
+    video = document.createElement('video');
+    video.src = url; video.loop = true; video.playsInline = true; video.setAttribute('playsinline', '');
+    setTex(new THREE.VideoTexture(video), f.name + ' (starts when you press Start)');
+  } else {
+    const img = new Image();
+    img.onload = () => {
+      const max = Math.min(renderer.capabilities.maxTextureSize, 8192);
+      const s = Math.min(1, max / img.naturalWidth, max / img.naturalHeight);
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      setTex(new THREE.CanvasTexture(c), f.name);
+    };
+    img.src = url;
+  }
+});
+$('bDemo').addEventListener('click', () => {
+  if (video) { video.pause(); video = null; }
+  if (mediaTex) { mediaTex.dispose(); mediaTex = null; }
+  $('mediaName').textContent = 'Showing: demo world'; buildMedia();
+});
+
+/* ---------- start / menu ---------- */
+let wake = null;
+$('start').addEventListener('click', async () => {
+  try { if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (e) {}
+  try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+  listen();
+  try { await document.documentElement.requestFullscreen({navigationUI: 'hide'}); } catch (e) {}
+  try { await screen.orientation.lock('landscape'); } catch (e) {}
+  try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+  if (video) video.play().catch(() => {});
+  $('menu').classList.add('hide');
+  $('start').textContent = 'Resume VR';
+  setTimeout(() => { resize(); recenter(); }, 400);
+});
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && wake) { try { wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
+});
+const openMenu = () => $('menu').classList.remove('hide');
+
+/* ---------- touch: tap = recenter, double tap = play/pause, hold = menu, drag = turn ---------- */
+let baseYaw = 0, yawUser = 0, pd = null, holdT = 0, lastTap = 0;
+function toast(msg) {
+  ['tL', 'tR'].forEach(id => { const t = $(id); t.textContent = msg; t.classList.add('on'); });
+  clearTimeout(toast.t); toast.t = setTimeout(() => ['tL', 'tR'].forEach(id => $(id).classList.remove('on')), 900);
+}
+function recenter() { yawUser = -baseYaw; toast('Recentered'); }
+cv.addEventListener('pointerdown', e => {
+  pd = {x: e.clientX, y: e.clientY, lx: e.clientX, moved: false};
+  holdT = setTimeout(() => { if (pd && !pd.moved) { pd = null; openMenu(); } }, 900);
+});
+cv.addEventListener('pointermove', e => {
+  if (!pd) return;
+  if (!pd.moved && Math.hypot(e.clientX - pd.x, e.clientY - pd.y) > 12) { pd.moved = true; clearTimeout(holdT); }
+  if (pd.moved) { yawUser += (e.clientX - pd.lx) * 0.006; pd.lx = e.clientX; }
+});
+const up = () => {
+  clearTimeout(holdT);
+  if (pd && !pd.moved) {
+    const now = performance.now();
+    if (now - lastTap < 320 && video) { video.paused ? video.play().catch(() => {}) : video.pause(); toast(video.paused ? 'Paused' : 'Playing'); }
+    else recenter();
+    lastTap = now;
+  }
+  pd = null;
+};
+cv.addEventListener('pointerup', up);
+cv.addEventListener('pointercancel', () => { clearTimeout(holdT); pd = null; });
+
+/* ---------- head pose ---------- */
+let pitch = 0, roll = 0;
+function activeMode() {
+  if (S.yawMode !== 'auto') return S.yawMode;
+  return heading != null && performance.now() - lastAbs < 2000 ? 'compass' : 'tilt';
+}
+function updatePose(dt) {
+  if (grav) {
+    const ang = ((screen.orientation && screen.orientation.angle != null) ? screen.orientation.angle : (window.orientation || 0)) * D2R;
+    let cx = grav[0] * Math.cos(ang) - grav[1] * Math.sin(ang);
+    let cy = grav[0] * Math.sin(ang) + grav[1] * Math.cos(ang);
+    if (S.flip) { cx = -cx; cy = -cy; }
+    pitch = Math.asin(clamp(-grav[2], -1, 1));
+    roll = Math.atan2(cx, cy);
+  }
+  const mode = activeMode();
+  if (mode === 'compass' && heading != null) {
+    const d = wrap(-heading - baseYaw);
+    baseYaw = wrap(baseYaw + d * Math.min(0.9, S.yawResp + Math.abs(d) * 1.5));
+  } else if (mode === 'tilt') {
+    const rd = roll * R2D, ex = Math.abs(rd) - S.dead;
+    if (ex > 0) baseYaw += Math.sign(rd) * Math.min(ex / 25, 1) * S.turnSpeed * D2R * dt;
+  }
+  cam.rotation.set(pitch, baseYaw + yawUser, roll);
+}
+
+/* ---------- status panel ---------- */
+function setChip(id, cls, txt) { const el = $(id); el.className = cls; el.textContent = txt; }
+setInterval(() => {
+  if ($('menu').classList.contains('hide')) return;
+  const waited = performance.now() - sens.started > 2500;
+  setChip('sA', sens.accel ? 'ok' : (waited ? 'bad' : 'warn'), sens.accel ? 'working' : (waited ? (isIOS ? 'press Start' : 'no data') : 'waiting…'));
+  setChip('sG', sens.gyro ? 'ok' : 'warn', sens.gyro ? 'found — normal VR apps should work too' : (sens.accel ? 'not found (expected)' : 'checking…'));
+  setChip('sC', sens.compass ? 'ok' : (waited ? 'warn' : 'warn'), sens.compass ? 'working' : (waited ? 'not found → head-tilt turning' : 'checking…'));
+  $('modeNow').textContent = 'now: ' + activeMode();
+  if (grav) $('live').textContent = `Look up/down ${Math.round(pitch * R2D)}° · Head tilt ${Math.round(roll * R2D)}° · Heading ${heading == null ? '—' : Math.round(((heading * R2D) + 360) % 360) + '°'}`;
+}, 400);
+
+/* ---------- render loop ---------- */
+let last = 0;
+resize(); buildMedia();
+renderer.setAnimationLoop(t => {
+  const dt = Math.min(0.05, last ? (t - last) / 1000 : 0); last = t;
+  updatePose(dt);
+  floaters.forEach((m, i) => { m.rotation.x += dt * (0.4 + i * 0.1); m.rotation.y += dt * 0.6; });
+  cam.updateMatrixWorld();
+  stereo.update(cam);
+  renderer.setRenderTarget(rtL); renderer.render(scene, stereo.cameraL);
+  renderer.setRenderTarget(rtR); renderer.render(scene, stereo.cameraR);
+  renderer.setRenderTarget(null);
+  const on = S.distort;
+  post.uniforms.k1.value = on ? S.k1 : 0;
+  post.uniforms.k2.value = on ? S.k2 : 0;
+  post.uniforms.shift.value = S.shift;
+  post.uniforms.zoom.value = S.zoom;
+  renderer.render(postScene, postCam);
+});
+}
+</script>
+</body>
+</html>
