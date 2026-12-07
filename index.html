@@ -40,14 +40,17 @@ details summary{cursor:pointer;font-weight:600;font-size:18px;min-height:40px;di
 .toast{position:fixed;top:44%;transform:translate(-50%,-50%);background:rgba(0,0,0,.7);padding:8px 14px;border-radius:10px;font-size:15px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:4}
 .toast.on{opacity:1}
 #tL{left:25%}#tR{left:75%}
+.hud{position:fixed;bottom:24%;transform:translateX(-50%);background:rgba(0,0,0,.55);color:#e9e5ff;padding:3px 9px;border-radius:8px;font-size:12px;white-space:nowrap;pointer-events:none;z-index:3;font-variant-numeric:tabular-nums}
+#hL{left:25%}#hR{left:75%}
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
 <div class="toast" id="tL"></div><div class="toast" id="tR"></div>
+<div class="hud" id="hL"></div><div class="hud" id="hR"></div>
 
 <div id="menu"><div class="wrap">
-  <h1>Gyroless VR <small>v2.2</small></h1>
+  <h1>Gyroless VR <small>v2.3</small></h1>
   <p class="sub">Head tracking for VR Box–style headsets on phones without a gyroscope. The accelerometer handles looking up/down and head tilt. Turning left/right comes from the compass, the rear camera (the scene sliding sideways), or tilting your head like a joystick.</p>
 
   <div class="card" id="secure">Sensors and camera only work over <b>HTTPS</b>. Open this page from its GitHub Pages link.</div>
@@ -71,7 +74,7 @@ details summary{cursor:pointer;font-weight:600;font-size:18px;min-height:40px;di
     <h2>Turning left / right</h2>
     <label class="set"><span>Turn source</span><output id="modeNow"></output>
       <select data-k="yawMode" style="grid-column:1/-1">
-        <option value="auto">Auto: compass › camera + head-tilt › head-tilt</option>
+        <option value="auto">Auto: compass › camera › head-tilt</option>
         <option value="hybrid">Camera + head-tilt</option>
         <option value="camera">Camera only</option>
         <option value="tilt">Head-tilt only (joystick)</option>
@@ -79,8 +82,11 @@ details summary{cursor:pointer;font-weight:600;font-size:18px;min-height:40px;di
         <option value="touch">Touch drag only</option>
       </select>
     </label>
+    <label class="chk"><input type="checkbox" data-k="autoCrop"> Find the covered part of the camera automatically (keeps adjusting in VR)</label>
+    <label class="chk"><input type="checkbox" data-k="camTilt"> While the camera is tracking, also turn by head-tilt</label>
+    <label class="chk"><input type="checkbox" data-k="hud"> Show tracking status inside VR</label>
     <div class="row"><button id="bCam">Test camera tracking</button><button id="bCrop">Auto-detect covered area</button></div>
-    <p class="help" id="cropMsg">If the headset covers part of the camera, put the phone in the box, tap Auto-detect, and slowly move the box around for 2 seconds. Tracking will then use only the visible part (the orange frame in the preview).</p>
+    <p class="help" id="cropMsg">If the headset covers part of the camera, the app finds the part that never moves and ignores it, and keeps adjusting while you use VR. The orange frame in the preview shows the part it uses. Auto-detect does the same thing in one go: tap it, then slowly move the box around for 2 seconds.</p>
     <p class="help"><b>Camera tracking:</b> the rear camera must see out. Open or remove the headset's front cover. It works best facing a room with things in it, not a blank wall or darkness. Calibrate it in the demo world: start facing FRONT, turn your body until RIGHT is centred, and adjust the calibration below until it lines up.</p>
     <p class="help"><b>Head-tilt:</b> tilt your head sideways a little past the dead zone and the world turns that way, faster the more you tilt.</p>
     <details><summary>Tracking tuning</summary>
@@ -139,7 +145,7 @@ details summary{cursor:pointer;font-weight:600;font-size:18px;min-height:40px;di
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 {
-const APP_VERSION = '2.2';
+const APP_VERSION = '2.3';
 // Self-update: if the copy on the server is newer than this one, refresh the browser's cache and reload once.
 (async () => {
   try {
@@ -157,13 +163,14 @@ const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const DPR = +(Math.min(devicePixelRatio || 1, 3)).toFixed(2);
-const DEF = {v:2, layout:'mono', yawMode:'auto', resp:0.12, yawResp:0.1, turnSpeed:100, dead:4, ramp:10, flip:false,
-  camFov:62, camInvert:false, cropL:0, cropR:0, cropT:0, cropB:0, distort:true, k1:0.22, k2:0.1, shift:0, zoom:1, fov:90, ipd:0.064, quality:Math.min(DPR, 2)};
+const DEF = {v:3, layout:'mono', yawMode:'auto', resp:0.12, yawResp:0.1, turnSpeed:100, dead:4, ramp:10, flip:false,
+  camFov:62, camInvert:false, cropL:0, cropR:0, cropT:0, cropB:0, autoCrop:true, camTilt:false, hud:true, distort:true, k1:0.22, k2:0.1, shift:0, zoom:1, fov:90, ipd:0.064, quality:Math.min(DPR, 2)};
 let S = {...DEF};
 try {
   const st = JSON.parse(localStorage.getItem('gyrolessvr') || '{}');
   if ((st.v || 1) < 2) { delete st.dead; delete st.turnSpeed; delete st.quality; delete st.yawMode; }
-  Object.assign(S, st); S.v = 2;
+  if ((st.v || 1) < 3) { delete st.yawMode; delete st.cropL; delete st.cropR; delete st.cropT; delete st.cropB; }
+  Object.assign(S, st); S.v = 3;
 } catch (e) {}
 const save = () => { try { localStorage.setItem('gyrolessvr', JSON.stringify(S)); } catch (e) {} };
 
@@ -304,7 +311,8 @@ function makeTracker(width) {
 // @flow-end
 
 const CW = 160, CH = 120, AW = 80, AH = 60;
-const vis = {on:false, ok:false, video:null, ctx:null, trk:makeTracker(CW - 1), base:0, frames:0, fps:0, fpsT:performance.now(), err:'', calib:null};
+const vis = {on:false, ok:false, video:null, ctx:null, trk:makeTracker(CW - 1), base:0, frames:0, fps:0, fpsT:performance.now(), err:'', calib:null, lastGood:0,
+  ema:{m:new Float32Array(AW * AH), q:new Float32Array(AW * AH), n:0, t:0}};
 const cropFrac = () => Math.max(0.1, 1 - (S.cropL + S.cropR) / 100);
 // the crop narrows what the 160 tracking pixels cover, so each pixel is a smaller angle
 const camYaw = () => vis.base + vis.trk.px * (S.camFov * cropFrac() / (CW - 1)) * D2R * (S.camInvert ? -1 : 1);
@@ -338,7 +346,8 @@ function camStep() {
   vis.frames++;
   const now = performance.now();
   if (now - vis.fpsT > 1000) { vis.fps = vis.frames * 1000 / (now - vis.fpsT); vis.frames = 0; vis.fpsT = now; }
-  if (vis.calib) calibFrame();
+  if (vis.trk.conf > 0.45) vis.lastGood = now;
+  watchCover();
   if (!$('menu').classList.contains('hide')) {
     const pc = $('camPrev').getContext('2d');
     pc.drawImage(v, 0, 0, 160, 120);
@@ -347,40 +356,57 @@ function camStep() {
   }
 }
 
-/* ---------- auto-detect the covered part: pixels that never change while the phone moves ---------- */
-function calibFrame() {
-  const C = vis.calib;
-  vis.fctx.drawImage(vis.video, 0, 0, AW, AH);
-  const d = vis.fctx.getImageData(0, 0, AW, AH).data;
-  for (let i = 0, p = 0; p < AW * AH; p++, i += 4) {
-    const g = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
-    C.sum[p] += g; C.sq[p] += g * g;
-  }
-  if (++C.n >= C.need) finishCalib();
-}
-function finishCalib() {
-  const C = vis.calib; vis.calib = null;
-  const sd = new Float32Array(AW * AH);
-  for (let p = 0; p < sd.length; p++) { const m = C.sum[p] / C.n; sd[p] = Math.sqrt(Math.max(0, C.sq[p] / C.n - m * m)); }
+/* ---------- covered-area detection: pixels that never change while the phone moves ---------- */
+// Works the same in any orientation, because it measures the image the tracker actually gets.
+function cropFromSd(sd) {
   const col = new Float32Array(AW), row = new Float32Array(AH);
   for (let y = 0; y < AH; y++) for (let x = 0; x < AW; x++) { col[x] += sd[y * AW + x] / AH; row[y] += sd[y * AW + x] / AW; }
   const p90 = a => Array.from(a).sort((m, n) => m - n)[Math.floor(a.length * 0.9)];
   const edges = (a, t) => { let lo = 0, hi = a.length - 1; while (lo < hi && a[lo] < t) lo++; while (hi > lo && a[hi] < t) hi--; return [lo, hi]; };
   const top = Math.max(p90(col), p90(row));
-  if (top < 4) { $('cropMsg').textContent = 'Not enough movement seen. Tap Auto-detect again and move the box around while it measures.'; $('bCrop').textContent = 'Auto-detect covered area'; return; }
+  if (top < 4) return null;                                   // not enough movement to judge
   const [x0, x1] = edges(col, top * 0.35), [y0, y1] = edges(row, top * 0.35);
-  const pct = (v, n) => clamp(Math.round(v / n * 100), 0, 45);
-  S.cropL = pct(x0, AW) + (x0 > 0 ? 2 : 0); S.cropR = pct(AW - 1 - x1, AW) + (x1 < AW - 1 ? 2 : 0);
-  S.cropT = pct(y0, AH) + (y0 > 0 ? 2 : 0); S.cropB = pct(AH - 1 - y1, AH) + (y1 < AH - 1 ? 2 : 0);
-  ['cropL', 'cropR', 'cropT', 'cropB'].forEach(k => {
-    S[k] = clamp(S[k], 0, 45);
+  const pct = (v, n, pad) => clamp(Math.round(v / n * 100) + (pad ? 2 : 0), 0, 45);
+  return {cropL: pct(x0, AW, x0 > 0), cropR: pct(AW - 1 - x1, AW, x1 < AW - 1),
+          cropT: pct(y0, AH, y0 > 0), cropB: pct(AH - 1 - y1, AH, y1 < AH - 1)};
+}
+function applyCrop(c) {
+  Object.keys(c).forEach(k => {
+    S[k] = c[k];
     const el = document.querySelector(`[data-k=${k}]`); el.value = S[k];
     el.parentElement.querySelector('output').textContent = S[k];
   });
   save(); resetTracker();
   const used = Math.round(cropFrac() * Math.max(0.1, 1 - (S.cropT + S.cropB) / 100) * 100);
-  $('cropMsg').textContent = `Done: ignoring left ${S.cropL}%, right ${S.cropR}%, top ${S.cropT}%, bottom ${S.cropB}%. Tracking uses ${used}% of the camera image. Fine-tune in Tracking tuning if needed.`;
+  $('cropMsg').textContent = `Ignoring left ${S.cropL}%, right ${S.cropR}%, top ${S.cropT}%, bottom ${S.cropB}%. Tracking uses ${used}% of the camera image.`;
+}
+// Continuous version: a running average of each pixel's brightness and its square (~2 s memory).
+function watchCover() {
+  vis.fctx.drawImage(vis.video, 0, 0, AW, AH);
+  const d = vis.fctx.getImageData(0, 0, AW, AH).data, E = vis.ema, a = E.n < 20 ? 1 / (E.n + 1) : 0.04;
+  for (let i = 0, p = 0; p < AW * AH; p++, i += 4) {
+    const g = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+    E.m[p] += (g - E.m[p]) * a; E.q[p] += (g * g - E.q[p]) * a;
+  }
+  E.n++;
+  const C = vis.calib;
+  if (C) { for (let i = 0, p = 0; p < AW * AH; p++, i += 4) { const g = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; C.sum[p] += g; C.sq[p] += g * g; } if (++C.n >= C.need) finishCalib(); }
+  const now = performance.now();
+  if (!S.autoCrop || E.n < 40 || now - E.t < 2000) return;
+  E.t = now;
+  const sd = new Float32Array(AW * AH);
+  for (let p = 0; p < sd.length; p++) sd[p] = Math.sqrt(Math.max(0, E.q[p] - E.m[p] * E.m[p]));
+  const c = cropFromSd(sd);
+  if (c && Object.keys(c).some(k => Math.abs(c[k] - S[k]) >= 4)) applyCrop(c);
+}
+function finishCalib() {
+  const C = vis.calib; vis.calib = null;
+  const sd = new Float32Array(AW * AH);
+  for (let p = 0; p < sd.length; p++) { const m = C.sum[p] / C.n; sd[p] = Math.sqrt(Math.max(0, C.sq[p] / C.n - m * m)); }
+  const c = cropFromSd(sd);
   $('bCrop').textContent = 'Auto-detect again';
+  if (!c) { $('cropMsg').textContent = 'Not enough movement seen. Tap Auto-detect again and move the box around while it measures.'; return; }
+  applyCrop(c);
 }
 $('bCrop').addEventListener('click', async () => {
   if (!(await startCamera())) { $('cropMsg').textContent = 'Camera not available: ' + vis.err; return; }
@@ -389,7 +415,8 @@ $('bCrop').addEventListener('click', async () => {
   $('bCrop').textContent = 'Measuring… keep moving';
   $('cropMsg').textContent = 'Slowly move and turn the box around for about 2 seconds…';
 });
-const camGood = () => vis.ok && vis.trk.conf > 0.45 && vis.fps > 8;
+// "Good" is sticky: a few bad frames during a fast turn or a slow render don't drop you to head-tilt.
+const camGood = () => vis.ok && vis.fps > 4 && performance.now() - vis.lastGood < 3000;
 $('bCam').addEventListener('click', async () => {
   $('bCam').textContent = 'Starting camera…';
   const ok = await startCamera();
@@ -456,7 +483,11 @@ function applySettings(k) {
   if (k === 'ipd') stereo.eyeSep = S.ipd;
   if (k === 'quality' || k === 'zoom') { clearTimeout(resizeT); resizeT = setTimeout(resize, 150); }
   if (k === 'layout') buildMedia();
-  if (k.startsWith('crop')) { clearTimeout(applySettings.ct); applySettings.ct = setTimeout(resetTracker, 200); }
+  if (k.startsWith('crop')) {
+    if (S.autoCrop) { S.autoCrop = false; document.querySelector('[data-k=autoCrop]').checked = false; save(); }
+    clearTimeout(applySettings.ct); applySettings.ct = setTimeout(resetTracker, 200);
+  }
+  if (k === 'hud') ['hL', 'hR'].forEach(id => $(id).style.display = S.hud ? '' : 'none');
 }
 
 /* ---------- demo world ---------- */
@@ -614,10 +645,12 @@ cv.addEventListener('pointercancel', () => { clearTimeout(holdT); pd = null; });
 
 /* ---------- head pose ---------- */
 let pitch = 0, roll = 0, lastMode = '';
+const MODE_NAME = {compass:'compass', camera:'camera', hybrid:'camera + head-tilt', tilt:'head-tilt', touch:'touch only'};
 function activeMode() {
   if (S.yawMode !== 'auto') return S.yawMode;
   if (heading != null && performance.now() - lastAbs < 2000) return 'compass';
-  return camGood() ? 'hybrid' : 'tilt';
+  if (camGood()) return S.camTilt ? 'hybrid' : 'camera';
+  return 'tilt';
 }
 function updatePose(dt) {
   if (grav) {
@@ -633,6 +666,7 @@ function updatePose(dt) {
     const keep = baseYaw();
     srcYaw = mode === 'compass' && heading != null ? -heading : (mode === 'camera' || mode === 'hybrid') ? camYaw() : srcYaw;
     tiltYaw = keep - srcYaw;
+    if (lastMode) toast('Turning: ' + MODE_NAME[mode]);
     lastMode = mode;
   }
   if (mode === 'compass' && heading != null) {
@@ -656,7 +690,13 @@ function updatePose(dt) {
 /* ---------- status panel ---------- */
 function setChip(id, cls, txt) { const el = $(id); el.className = cls; el.textContent = txt; }
 setInterval(() => {
-  if ($('menu').classList.contains('hide')) return;
+  if ($('menu').classList.contains('hide')) {
+    const m = activeMode();
+    const txt = S.hud ? `Turning: ${MODE_NAME[m]}` + (vis.ok ? ` · cam ${vis.fps.toFixed(0)} fps · match ${vis.trk.conf.toFixed(2)}` : '') + ` · view ${rfps.toFixed(0)} fps` : '';
+    ['hL', 'hR'].forEach(id => { $(id).textContent = txt; $(id).style.display = txt ? '' : 'none'; });
+    return;
+  }
+  ['hL', 'hR'].forEach(id => $(id).style.display = 'none');
   const waited = performance.now() - sens.started > 2500;
   setChip('sA', sens.accel ? 'ok' : (waited ? 'bad' : 'warn'), sens.accel ? 'working' : (waited ? (isIOS ? 'press Start' : 'no data') : 'waiting…'));
   setChip('sG', sens.gyro ? 'ok' : 'warn', sens.gyro ? 'found: normal VR apps should work too' : (sens.accel ? 'not found (expected)' : 'checking…'));
@@ -669,11 +709,12 @@ setInterval(() => {
 }, 400);
 
 /* ---------- render loop ---------- */
-let last = 0;
+let last = 0, rfps = 0, rN = 0, rT = performance.now();
 resize(); buildMedia();
 renderer.setAnimationLoop(t => {
   const dt = Math.min(0.05, last ? (t - last) / 1000 : 0); last = t;
   updatePose(dt);
+  rN++; if (t - rT > 1000) { rfps = rN * 1000 / (t - rT); rN = 0; rT = t; }
   floaters.forEach((m, i) => { m.rotation.x += dt * (0.4 + i * 0.1); m.rotation.y += dt * 0.6; });
   cam.updateMatrixWorld();
   stereo.update(cam);
